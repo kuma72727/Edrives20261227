@@ -1,0 +1,825 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- 外部通信を一切禁止する(ネットワーク接続・外部読み込み・フォーム送信をすべてブロック) -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src blob: 'self'; worker-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="暗号化">
+<link rel="icon" href="data:,">
+<title>ファイル暗号化(端末内で完結)</title>
+<style>
+:root{
+  --bg:#f2f3f7; --card:#fff; --text:#1b1d24; --sub:#636a78; --line:#dde0e8;
+  --accent:#1f6feb; --accent-t:#fff; --danger:#c62828; --danger-bg:#fdecea;
+  --warn-bg:#fff4d6; --warn-line:#e8b923; --ok:#1b7f3b; --ok-bg:#e6f5ea;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#0e0f13; --card:#1a1c23; --text:#eceef4; --sub:#9aa1b0; --line:#2c2f3a;
+    --accent:#4c8dff; --accent-t:#fff; --danger:#ff7b72; --danger-bg:#3a1b1a;
+    --warn-bg:#3a3014; --warn-line:#8a6d12; --ok:#56d17a; --ok-bg:#15301f;
+  }
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--text);
+  font:16px/1.55 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN",sans-serif;
+  padding:max(14px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(28px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left))}
+main{max-width:560px;margin:0 auto}
+h1{font-size:21px;margin:6px 0 2px}
+.sub{color:var(--sub);font-size:13.5px;margin:0 0 14px}
+.tabs{display:flex;gap:6px;background:var(--line);padding:4px;border-radius:14px;margin-bottom:12px}
+.tabs button{flex:1;border:0;background:transparent;color:var(--sub);font:inherit;font-weight:600;
+  padding:11px 0;border-radius:11px;min-height:46px}
+.tabs button[aria-selected=true]{background:var(--card);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.tabs button:disabled{opacity:.5}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:12px}
+.card h2{font-size:15px;margin:0 0 8px}
+label.field{display:block;font-size:13.5px;color:var(--sub);margin:12px 0 4px}
+input[type=password],input[type=text]{width:100%;font:inherit;font-size:16px;padding:12px;border-radius:12px;
+  border:1px solid var(--line);background:var(--bg);color:var(--text);min-height:48px}
+input:focus{outline:2px solid var(--accent);outline-offset:1px}
+.filebtn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:56px;border:2px dashed var(--line);
+  border-radius:14px;font-weight:600;color:var(--accent);position:relative;text-align:center;padding:8px}
+.filebtn input{position:absolute;inset:0;opacity:0;width:100%;height:100%;font-size:16px}
+.fileinfo{font-size:13.5px;color:var(--sub);margin-top:8px;word-break:break-all}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.chk{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--sub);min-height:40px}
+.chk input{width:20px;height:20px}
+button.btn{font:inherit;font-weight:700;border:0;border-radius:14px;min-height:52px;padding:0 18px;
+  background:var(--accent);color:var(--accent-t);width:100%}
+button.btn.sec{background:transparent;color:var(--accent);border:1.5px solid var(--accent)}
+button.btn.small{min-height:40px;width:auto;font-size:14px;padding:0 14px}
+button.btn:disabled{opacity:.45}
+button.btn+button.btn{margin-top:10px}
+.warn{background:var(--warn-bg);border:1px solid var(--warn-line);border-radius:12px;padding:10px 12px;font-size:13.5px;margin-top:12px}
+.err{background:var(--danger-bg);color:var(--danger);border-radius:12px;padding:12px;margin-top:12px;font-size:14.5px;font-weight:600;word-break:break-word}
+.okbox{background:var(--ok-bg);color:var(--ok);border-radius:12px;padding:12px;font-weight:700;margin-bottom:10px}
+.bar{height:14px;background:var(--line);border-radius:8px;overflow:hidden;margin:8px 0}
+.bar>i{display:block;height:100%;width:0;background:var(--accent);transition:width .15s}
+.prog-text{font-size:13.5px;color:var(--sub);font-variant-numeric:tabular-nums}
+.hint{font-size:12.5px;color:var(--sub);margin-top:4px}
+.kv{font-size:14px;word-break:break-all;margin:2px 0}
+.kv b{color:var(--sub);font-weight:600}
+video{width:100%;border-radius:12px;background:#000;margin-top:10px;max-height:60vh}
+[hidden]{display:none!important}
+footer{color:var(--sub);font-size:12px;text-align:center;margin-top:16px}
+</style>
+</head>
+<body>
+<main>
+  <h1>🔒 ファイル暗号化</h1>
+  <p class="sub">暗号化・復号はすべてこの端末内(ブラウザ内)で実行します。外部との通信は行いません。</p>
+
+  <div class="tabs" role="tablist">
+    <button id="tabEnc" role="tab" aria-selected="true" aria-controls="paneEnc">暗号化</button>
+    <button id="tabDec" role="tab" aria-selected="false" aria-controls="paneDec">復号</button>
+  </div>
+
+  <!-- ===================== 暗号化 ===================== -->
+  <section id="paneEnc" role="tabpanel">
+    <div id="e_form">
+      <div class="card">
+        <h2>1. 暗号化するファイル</h2>
+        <label class="filebtn"><span>ファイルを選ぶ(動画・写真など)</span><input type="file" id="e_file"></label>
+        <div class="fileinfo" id="e_fileinfo">未選択</div>
+      </div>
+      <div class="card">
+        <h2>2. パスフレーズ</h2>
+        <label class="field" for="e_pw">パスフレーズ(12文字以上)</label>
+        <input type="password" id="e_pw" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <label class="field" for="e_pw2">パスフレーズ(確認のためもう一度)</label>
+        <input type="password" id="e_pw2" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <div class="row" style="margin-top:8px">
+          <label class="chk"><input type="checkbox" id="e_show"> 表示する</label>
+          <button class="btn sec small" id="e_gen" type="button">ランダム生成</button>
+        </div>
+        <div class="hint">長いほど安全です。「ランダム生成」を使い、パスワード管理アプリにも保存しておくのが確実です。</div>
+        <div class="warn">⚠ <b>パスフレーズを忘れると、ファイルは誰にも(作者にも、Googleにも)復元できません。</b>忘れたら二度と開けません。必ず別の安全な場所に控えてください。</div>
+        <label class="field" for="e_label">出力ファイル名のラベル(任意)</label>
+        <input type="text" id="e_label" maxlength="20" autocomplete="off" autocapitalize="off" placeholder="例: trip">
+        <div class="hint">ラベルを入れると「secret_ラベル_日時_乱数.enc」になります。<b>ファイル名はGoogleから見えます</b>ので、内容が分かる名前は避けてください。</div>
+      </div>
+      <button class="btn" id="e_go">暗号化する</button>
+    </div>
+    <div class="card" id="e_prog" hidden>
+      <h2 id="e_phase">処理中…</h2>
+      <div class="bar"><i id="e_bar"></i></div>
+      <div class="prog-text" id="e_ptext"></div>
+      <div class="warn" id="e_wake"></div>
+      <button class="btn sec" id="e_cancel" style="margin-top:12px">中止</button>
+    </div>
+    <div class="err" id="e_err" role="alert" hidden></div>
+    <div class="card" id="e_res" hidden>
+      <div class="okbox">✓ 暗号化が完了しました</div>
+      <div class="kv"><b>出力ファイル名:</b> <span id="e_outname"></span></div>
+      <div class="kv"><b>サイズ:</b> <span id="e_outsize"></span></div>
+      <div class="hint" style="margin:8px 0 12px">下のボタンで保存し、この .enc ファイルをGoogleドライブに入れてください。<b>元のファイルを消す前に、一度「復号」タブで正しく戻せることを確認</b>してください。</div>
+      <button class="btn" id="e_share">共有 / 保存(ファイル・Googleドライブへ)</button>
+      <button class="btn sec" id="e_dl">ダウンロード</button>
+      <button class="btn sec" id="e_reset">最初に戻る</button>
+    </div>
+  </section>
+
+  <!-- ===================== 復号 ===================== -->
+  <section id="paneDec" role="tabpanel" hidden>
+    <div id="d_form">
+      <div class="card">
+        <h2>1. 復号する .enc ファイル</h2>
+        <label class="filebtn"><span>.enc ファイルを選ぶ</span><input type="file" id="d_file"></label>
+        <div class="fileinfo" id="d_fileinfo">未選択</div>
+      </div>
+      <div class="card">
+        <h2>2. パスフレーズ</h2>
+        <label class="field" for="d_pw">パスフレーズ</label>
+        <input type="password" id="d_pw" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <label class="chk"><input type="checkbox" id="d_show"> 表示する</label>
+      </div>
+      <button class="btn" id="d_go">復号する</button>
+    </div>
+    <div class="card" id="d_prog" hidden>
+      <h2 id="d_phase">処理中…</h2>
+      <div class="bar"><i id="d_bar"></i></div>
+      <div class="prog-text" id="d_ptext"></div>
+      <div class="warn" id="d_wake"></div>
+      <button class="btn sec" id="d_cancel" style="margin-top:12px">中止</button>
+    </div>
+    <div class="err" id="d_err" role="alert" hidden></div>
+    <div class="card" id="d_res" hidden>
+      <div class="okbox" id="d_ok">✓ 復号が完了しました(改ざん検査OK)</div>
+      <div class="kv"><b>元のファイル名:</b> <span id="d_outname"></span></div>
+      <div class="kv"><b>種類:</b> <span id="d_outtype"></span></div>
+      <div class="kv"><b>サイズ:</b> <span id="d_outsize"></span></div>
+      <video id="d_video" controls playsinline preload="metadata" hidden></video>
+      <div class="err" id="d_viderr" hidden>このブラウザでは再生できない形式です。保存してから別のアプリで再生してください。</div>
+      <div class="hint" id="d_streamnote" hidden>再生中の部分だけをその場で復号しています(読み込んだ部分は1ブロックごとに改ざん検査済み)。動画ファイルとして保存したいときや、最後まで完全に検査したいときは下のボタンを使います。</div>
+      <div style="margin-top:12px">
+        <button class="btn" id="d_full" hidden>保存用に全体を復号する</button>
+        <button class="btn sec" id="d_verify" hidden>全体の改ざん検査だけ行う</button>
+        <button class="btn" id="d_share">共有 / 保存(ファイルへ)</button>
+        <button class="btn sec" id="d_dl">ダウンロード</button>
+        <button class="btn sec" id="d_reset">最初に戻る</button>
+      </div>
+    </div>
+  </section>
+
+  <footer>AES-256-GCM / PBKDF2-SHA256 / 4MiBチャンク・Web Crypto API のみ使用・外部通信なし</footer>
+</main>
+
+<!--
+  ===== 暗号化ファイル形式 (SENC v1) =====
+  header(58 bytes, 平文だが全チャンクのAADに含まれ改ざん検知される)
+    0  magic "SENC"            4
+    4  version (=1)            1
+    5  reserved (=0)           1
+    6  PBKDF2反復回数 u32BE    4
+    10 平文チャンクサイズ u32BE 4
+    14 メタデータ暗号文長 u32BE 4
+    18 salt                    16
+    34 IV接頭辞                8
+    42 鍵確認値(HKDF由来)      16
+  続いて: メタデータチャンク(JSON: name,type,size,mtime。512B単位で空白パディング + tag16)
+  続いて: データチャンク × N(各 4MiB + tag16、最後のみ短い。最低1個。空ファイルは平文0Bの1個)
+  鍵: PBKDF2-SHA256(NFC正規化パスフレーズ, salt, iter) → HKDF-SHA256 → AES-256鍵 / 鍵確認値
+  IV = IV接頭辞(8) + チャンク番号u32BE(4)  メタ=0、データ=1,2,3…
+  AAD = header(58) + 種別1B (0=メタ, 1=データ(途中), 2=データ(最終))
+-->
+
+<script id="core">
+/* ================= 暗号コア(DOM非依存。Nodeのテストからもこのまま読み込んで検証する) ================= */
+const SENC = (() => {
+  'use strict';
+  const MAGIC = [0x53, 0x45, 0x4e, 0x43];            // "SENC"
+  const VERSION = 1;
+  const HEADER_LEN = 58;
+  const TAG_LEN = 16;
+  const DEFAULT_CHUNK = 4 * 1024 * 1024;
+  const DEFAULT_ITER = 1000000;
+  const META_PAD = 512;
+  const F_META = 0, F_DATA = 1, F_FINAL = 2;
+  const limits = {                                      // テストからのみ変更する
+    minIterations: 600000, maxIterations: 10000000,
+    minChunk: 4096, maxChunk: 16 * 1024 * 1024, maxMetaPlain: 65536
+  };
+  const te = new TextEncoder(), td = new TextDecoder('utf-8', { fatal: true });
+
+  class SencError extends Error {
+    constructor(code, message) { super(message); this.name = 'SencError'; this.code = code; }
+  }
+
+  const rand = n => crypto.getRandomValues(new Uint8Array(n));
+  const tick = () => new Promise(r => setTimeout(r, 0));
+
+  function buildHeader(p) {
+    const h = new Uint8Array(HEADER_LEN), dv = new DataView(h.buffer);
+    h.set(MAGIC, 0); h[4] = VERSION; h[5] = 0;
+    dv.setUint32(6, p.iterations); dv.setUint32(10, p.chunkSize); dv.setUint32(14, p.metaCipherLen);
+    h.set(p.salt, 18); h.set(p.prefix, 34); h.set(p.verifier, 42);
+    return h;
+  }
+  function parseHeader(h) {
+    const dv = new DataView(h.buffer, h.byteOffset, h.byteLength);
+    return {
+      version: h[4], iterations: dv.getUint32(6), chunkSize: dv.getUint32(10), metaCipherLen: dv.getUint32(14),
+      salt: h.slice(18, 34), prefix: h.slice(34, 42), verifier: h.slice(42, 58)
+    };
+  }
+  function makeIv(prefix, counter) {
+    const iv = new Uint8Array(12); iv.set(prefix, 0);
+    new DataView(iv.buffer).setUint32(8, counter);
+    return iv;
+  }
+
+  async function deriveKey(passphrase, salt, iterations) {
+    const s = crypto.subtle;
+    const pw = te.encode(String(passphrase).normalize('NFC'));   // iOSの日本語入力でも同じバイト列になるよう正規化
+    const base = await s.importKey('raw', pw, 'PBKDF2', false, ['deriveBits']);
+    const master = await s.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, base, 256);
+    const hk = await s.importKey('raw', master, 'HKDF', false, ['deriveBits', 'deriveKey']);
+    const hsalt = te.encode('SENC1');
+    const key = await s.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: hsalt, info: te.encode('SENC1 aes-256-gcm key') },
+      hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    const verifier = new Uint8Array(await s.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: hsalt, info: te.encode('SENC1 key check') }, hk, 128));
+    return { key, verifier };
+  }
+
+  const seal = async (key, iv, aad, data) =>
+    new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad, tagLength: 128 }, key, data));
+  const open = async (key, iv, aad, data) =>
+    new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad, tagLength: 128 }, key, data));
+
+  const bytesEq = (a, b) => { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i]; return d === 0; };
+
+  async function progress(o, info) { if (o.onProgress) await o.onProgress(info); }
+  function checkCancel(o) { if (o.signal && o.signal.cancelled) throw new SencError('CANCELLED', '中止しました。'); }
+
+  /* ---------- 暗号化 ---------- */
+  async function encryptFile(file, passphrase, sink, opts) {
+    const o = Object.assign({ chunkSize: DEFAULT_CHUNK, iterations: DEFAULT_ITER }, opts || {});
+    try {
+      if (!Number.isInteger(o.chunkSize) || o.chunkSize < limits.minChunk || o.chunkSize > limits.maxChunk)
+        throw new SencError('BAD_PARAMS', 'チャンクサイズが不正です。');
+      if (!Number.isInteger(o.iterations) || o.iterations < limits.minIterations || o.iterations > limits.maxIterations)
+        throw new SencError('BAD_PARAMS', 'PBKDF2の反復回数が不正です。');
+      const total = file.size;
+      const nChunks = Math.max(1, Math.ceil(total / o.chunkSize));
+      if (nChunks > 0xFFFFFFF0) throw new SencError('BAD_PARAMS', 'ファイルが大きすぎます。');
+
+      await progress(o, { phase: 'kdf', done: 0, total });
+      const salt = rand(16), prefix = rand(8);
+      const { key, verifier } = await deriveKey(passphrase, salt, o.iterations);
+      checkCancel(o);
+
+      const metaObj = { v: 1, name: String(file.name || '').slice(0, 1000), type: String(file.type || '').slice(0, 200), size: total, mtime: file.lastModified || 0 };
+      const mj = te.encode(JSON.stringify(metaObj));
+      const padded = Math.ceil(mj.length / META_PAD) * META_PAD;
+      const meta = new Uint8Array(padded).fill(0x20); meta.set(mj, 0);       // 名前の長さを隠すため空白パディング
+      if (padded > limits.maxMetaPlain) throw new SencError('BAD_PARAMS', 'メタデータが大きすぎます。');
+
+      const header = buildHeader({ iterations: o.iterations, chunkSize: o.chunkSize, metaCipherLen: padded + TAG_LEN, salt, prefix, verifier });
+      const aad = new Uint8Array(HEADER_LEN + 1); aad.set(header);
+      await sink.write(header);
+      aad[HEADER_LEN] = F_META;
+      await sink.write(await seal(key, makeIv(prefix, 0), aad, meta));
+
+      let off = 0, idx = 0;
+      do {
+        checkCancel(o);
+        const end = Math.min(off + o.chunkSize, total);
+        const buf = new Uint8Array(await file.slice(off, end).arrayBuffer());
+        if (buf.length !== end - off) throw new SencError('READ', 'ファイルの読み込み量が一致しません。読み込み中にファイルが変更された可能性があります。');
+        aad[HEADER_LEN] = (end >= total) ? F_FINAL : F_DATA;
+        await sink.write(await seal(key, makeIv(prefix, idx + 1), aad, buf));
+        off = end; idx++;
+        await progress(o, { phase: 'run', done: off, total });
+      } while (off < total);
+      if (file.size !== total) throw new SencError('READ', '処理中にファイルのサイズが変わりました。');
+      return { chunks: idx, iterations: o.iterations, chunkSize: o.chunkSize };
+    } catch (e) {
+      if (sink.abort) { try { await sink.abort(); } catch (_) {} }
+      throw e;
+    }
+  }
+
+  /* ---------- 復号 ---------- */
+  // 1) openFile: ヘッダー検査・鍵導出・パスフレーズ確認・メタデータ復号・構造検査(ここまでで「パスフレーズ違い」と「破損」を判別)
+  async function openFile(file, passphrase, opts) {
+    const o = opts || {};
+    const size = file.size;
+    const head = new Uint8Array(await file.slice(0, Math.min(size, HEADER_LEN)).arrayBuffer());
+    if (head.length < 4 || !MAGIC.every((b, i) => head[i] === b))
+      throw new SencError('NOT_SENC', 'このファイルは、このページで暗号化した .enc ファイルではありません。');
+    if (head.length < HEADER_LEN) throw new SencError('TRUNCATED', 'ファイルが途中で切れています(ヘッダーが不完全です)。');
+    const H = parseHeader(head);
+    if (H.version !== VERSION) throw new SencError('UNSUPPORTED', '未対応のバージョンです(v' + H.version + ')。');
+    if (head[5] !== 0 || H.iterations < limits.minIterations || H.iterations > limits.maxIterations ||
+        H.chunkSize < limits.minChunk || H.chunkSize > limits.maxChunk ||
+        H.metaCipherLen <= TAG_LEN || H.metaCipherLen > limits.maxMetaPlain + TAG_LEN)
+      throw new SencError('CORRUPT', 'ヘッダーの値が不正です。ファイルが破損または改ざんされています。');
+    const dataStart = HEADER_LEN + H.metaCipherLen;
+    if (size < dataStart + TAG_LEN) throw new SencError('TRUNCATED', 'ファイルが途中で切れています。ダウンロードが完了していないか、一部が失われています。');
+
+    await progress(o, { phase: 'kdf', done: 0, total: size });
+    const { key, verifier } = await deriveKey(passphrase, H.salt, H.iterations);
+    if (!bytesEq(verifier, H.verifier))
+      throw new SencError('BAD_PASSWORD', 'パスフレーズが違います。入力を確認してください。(ヘッダー部分が壊れている場合も同じ表示になります)');
+    checkCancel(o);
+
+    const aad = new Uint8Array(HEADER_LEN + 1); aad.set(head);
+    aad[HEADER_LEN] = F_META;
+    let meta;
+    try {
+      const mp = await open(key, makeIv(H.prefix, 0), aad, new Uint8Array(await file.slice(HEADER_LEN, dataStart).arrayBuffer()));
+      meta = JSON.parse(td.decode(mp));
+    } catch (e) {
+      throw new SencError('CORRUPT', 'パスフレーズは正しいですが、ファイル内部(メタデータ)が破損または改ざんされています。');
+    }
+    if (!meta || meta.v !== 1 || !Number.isSafeInteger(meta.size) || meta.size < 0 || typeof meta.name !== 'string')
+      throw new SencError('CORRUPT', 'メタデータの形式が不正です。ファイルが破損しています。');
+
+    const unit = H.chunkSize + TAG_LEN;
+    const dataBytes = size - dataStart;
+    const n = Math.ceil(dataBytes / unit);
+    if (!o.__testSkipStructureCheck) {
+      const expN = Math.max(1, Math.ceil(meta.size / H.chunkSize));
+      const expBytes = meta.size + expN * TAG_LEN;
+      if (dataBytes < expBytes)
+        throw new SencError('TRUNCATED', 'ファイルが途中で切れています(あと ' + (expBytes - dataBytes) + ' バイト不足)。ダウンロードや保存が不完全の可能性があります。');
+      if (dataBytes > expBytes)
+        throw new SencError('CORRUPT', 'ファイルの末尾に余分なデータが付いています。改ざんまたは破損の可能性があります。');
+    }
+    if (n > 0xFFFFFFF0) throw new SencError('CORRUPT', 'チャンク数が不正です。');
+    return { file, size, H, head, key, meta: { name: meta.name, type: meta.type || '', size: meta.size, mtime: meta.mtime || 0 }, dataStart, unit, dataBytes, n };
+  }
+
+  // 2) チャンク単位の復号(AADのコピーを都合ごとに作るので並行呼び出しでも安全)
+  async function decryptChunk(ctx, i) {
+    const off = ctx.dataStart + i * ctx.unit, end = Math.min(off + ctx.unit, ctx.size);
+    if (end - off < TAG_LEN) throw new SencError('TRUNCATED', 'ファイルが途中で切れています。');
+    const aad = new Uint8Array(HEADER_LEN + 1); aad.set(ctx.head);
+    aad[HEADER_LEN] = (i === ctx.n - 1) ? F_FINAL : F_DATA;
+    try {
+      return await open(ctx.key, makeIv(ctx.H.prefix, i + 1), aad, new Uint8Array(await ctx.file.slice(off, end).arrayBuffer()));
+    } catch (e) {
+      throw new SencError('CORRUPT', 'データが破損、または改ざん・並べ替え・切り詰めされています(' + (i + 1) + '/' + ctx.n + ' 番目のブロックで検出)。パスフレーズは正しいです。');
+    }
+  }
+
+  // 3) 全体を順に復号して sink へ書き出す(sink を null にすると「検査のみ」)
+  async function decryptOpened(ctx, sink, opts) {
+    const o = opts || {};
+    try {
+      let plain = 0;
+      for (let i = 0; i < ctx.n; i++) {
+        checkCancel(o);
+        const pt = await decryptChunk(ctx, i);
+        plain += pt.length;
+        if (sink) await sink.write(pt);
+        await progress(o, { phase: 'run', done: Math.min((i + 1) * ctx.unit, ctx.dataBytes), total: ctx.dataBytes });
+      }
+      if (plain !== ctx.meta.size) throw new SencError('CORRUPT', '復号後のサイズがメタデータと一致しません。ファイルが破損しています。');
+      return Object.assign({ chunks: ctx.n }, ctx.meta);
+    } catch (e) {
+      if (sink && sink.abort) { try { await sink.abort(); } catch (_) {} }
+      throw e;
+    }
+  }
+
+  async function decryptFile(file, passphrase, sink, opts) {
+    let ctx;
+    try { ctx = await openFile(file, passphrase, opts); }
+    catch (e) { if (sink && sink.abort) { try { await sink.abort(); } catch (_) {} } throw e; }
+    return decryptOpened(ctx, sink, opts);
+  }
+
+  // 4) ランダムアクセス読み出し(ストリーミング再生用)。各チャンクは番号・最終フラグ込みで個別に認証されるので、
+  //    読んだ範囲は必ず検証済み。直近4チャンク(16MiB)だけをキャッシュする。
+  function createReader(ctx) {
+    const cache = new Map();
+    const cs = ctx.H.chunkSize, size = ctx.meta.size;
+    const getChunk = i => {
+      if (cache.has(i)) { const p = cache.get(i); cache.delete(i); cache.set(i, p); return p; }
+      const p = decryptChunk(ctx, i).then(pt => {
+        const expect = Math.min(cs, size - i * cs);
+        if (pt.length !== expect) throw new SencError('CORRUPT', 'ブロック長がメタデータと一致しません。');
+        return pt;
+      });
+      cache.set(i, p);
+      p.catch(() => cache.delete(i));
+      while (cache.size > 4) cache.delete(cache.keys().next().value);
+      return p;
+    };
+    return {
+      size, meta: ctx.meta,
+      async readRange(start, endExcl) {                 // 平文のバイト範囲 [start, endExcl)
+        if (!Number.isInteger(start) || !Number.isInteger(endExcl) || start < 0 || endExcl < start || endExcl > size)
+          throw new SencError('BAD_PARAMS', '範囲が不正です。');
+        const out = new Uint8Array(endExcl - start);
+        if (out.length === 0) return out;
+        const first = Math.floor(start / cs), last = Math.floor((endExcl - 1) / cs);
+        for (let i = first; i <= last; i++) {
+          const pt = await getChunk(i), base = i * cs;
+          const a = Math.max(start, base), b = Math.min(endExcl, base + pt.length);
+          out.set(pt.subarray(a - base, b - base), a - start);
+        }
+        return out;
+      }
+    };
+  }
+
+  // HTTP Range ヘッダー → 返す範囲。cap は1回の応答の最大バイト数。
+  function resolveRange(header, total, cap) {
+    if (total === 0) return { status: 200, start: 0, end: -1 };
+    let start = 0, end = total - 1;
+    const m = /^bytes=(\d*)-(\d*)\s*(,|$)/.exec(String(header || '').trim());
+    if (m && (m[1] !== '' || m[2] !== '')) {
+      if (m[1] === '') {                                  // 末尾から n バイト
+        const n = parseInt(m[2], 10);
+        if (!(n > 0)) return { status: 416 };
+        start = Math.max(0, total - n);
+      } else {
+        start = parseInt(m[1], 10);
+        if (m[2] !== '') end = Math.min(parseInt(m[2], 10), total - 1);
+        if (start >= total || end < start) return { status: 416 };
+      }
+    }
+    end = Math.min(end, start + cap - 1);
+    return { status: 206, start, end };
+  }
+
+  /* ---------- 補助 ---------- */
+  function createMemorySink() {
+    let parts = [];
+    return {
+      kind: 'memory',
+      async write(u8) { parts.push(u8); },
+      async finish(type) { const b = new Blob(parts, { type: type || 'application/octet-stream' }); parts = []; return b; },
+      async abort() { parts = []; }
+    };
+  }
+  const NAME_ALPHA = 'abcdefghjkmnpqrstuvwxyz23456789';  // 31文字(紛らわしい文字を除く)
+  function randomString(n, alpha) { const r = rand(n); let s = ''; for (let i = 0; i < n; i++) s += alpha[r[i] % alpha.length]; return s; }
+  function makeOutputName(label, date) {
+    const d = date || new Date(), p = (x, w) => String(x).padStart(w || 2, '0');
+    const stamp = d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+    let lab = String(label || '').normalize('NFC').replace(/[^\p{L}\p{N}_-]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 20);
+    return 'secret_' + (lab ? lab + '_' : '') + stamp + '_' + randomString(6, NAME_ALPHA) + '.enc';
+  }
+  function safeFileName(name, fallback) {
+    let s = String(name || '').replace(/[\u0000-\u001f\u007f\\\/:*?"<>|]/g, '_').replace(/^[.\s]+/, '').trim();
+    if (s.length > 180) { const m = s.match(/\.[A-Za-z0-9]{1,8}$/); const ext = m ? m[0] : ''; s = s.slice(0, 180 - ext.length) + ext; }
+    return s || fallback || 'decrypted.bin';
+  }
+  function generatePassphrase() {
+    const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // 32文字 × 24桁 = 120bit
+    const g = []; for (let i = 0; i < 6; i++) g.push(randomString(4, a));
+    return g.join('-');
+  }
+
+  return { encryptFile, decryptFile, openFile, decryptOpened, createReader, resolveRange, createMemorySink, makeOutputName, safeFileName, generatePassphrase,
+           SencError, limits, HEADER_LEN, TAG_LEN, DEFAULT_CHUNK, DEFAULT_ITER };
+})();
+</script>
+
+<script id="ui">
+/* ================= UI(ブラウザ専用) ================= */
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const MB = 1024 * 1024;
+  let busy = false;
+  const out = { e: null, d: null };       // 直近の結果 {file, url, sink}
+  const VIDEO_EXT = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska', '3gp': 'video/3gpp' };
+
+  function fmtSize(n) {
+    if (n < 1024) return n + ' B';
+    if (n < MB) return (n / 1024).toFixed(1) + ' KB';
+    if (n < 1024 * MB) return (n / MB).toFixed(1) + ' MB';
+    return (n / (1024 * MB)).toFixed(2) + ' GB';
+  }
+  function fmtTime(s) {
+    if (!isFinite(s) || s < 0) return '--';
+    s = Math.round(s);
+    return s >= 60 ? Math.floor(s / 60) + '分' + (s % 60) + '秒' : s + '秒';
+  }
+
+  /* ---- タブ ---- */
+  function showTab(which) {
+    if (busy) return;
+    const enc = which === 'enc';
+    $('tabEnc').setAttribute('aria-selected', enc); $('tabDec').setAttribute('aria-selected', !enc);
+    $('paneEnc').hidden = !enc; $('paneDec').hidden = enc;
+  }
+  $('tabEnc').onclick = () => showTab('enc');
+  $('tabDec').onclick = () => showTab('dec');
+  function setBusy(b) { busy = b; $('tabEnc').disabled = b; $('tabDec').disabled = b; }
+  window.addEventListener('beforeunload', ev => { if (busy) { ev.preventDefault(); ev.returnValue = ''; } });
+
+  /* ---- 画面スリープ防止 ---- */
+  let wake = null;
+  async function lockScreen() {
+    try {
+      if ('wakeLock' in navigator) {
+        wake = await navigator.wakeLock.request('screen');
+        wake.addEventListener('release', () => { wake = null; });
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+  async function unlockScreen() { try { if (wake) await wake.release(); } catch (_) {} wake = null; }
+  document.addEventListener('visibilitychange', () => { if (busy && document.visibilityState === 'visible' && !wake) lockScreen(); });
+
+  /* ---- 出力先(可能なら端末ストレージ(OPFS)、無理ならメモリ) ---- */
+  async function createSink() {
+    try {
+      if (navigator.storage && navigator.storage.getDirectory) {
+        const root = await navigator.storage.getDirectory();
+        const name = 'senc_' + Date.now() + '_' + Math.random().toString(36).slice(2) + '.tmp';
+        const fh = await root.getFileHandle(name, { create: true });
+        if (typeof fh.createWritable === 'function') {
+          const w = await fh.createWritable();
+          let closed = false;
+          return {
+            kind: 'opfs', tmpName: name,
+            async write(u8) { await w.write(u8); },
+            async finish() { await w.close(); closed = true; return await fh.getFile(); },
+            async abort() { try { if (!closed) await w.abort(); } catch (_) {} try { await root.removeEntry(name); } catch (_) {} },
+            async dispose() { try { await root.removeEntry(name); } catch (_) {} }
+          };
+        }
+        try { await root.removeEntry(name); } catch (_) {}
+      }
+    } catch (_) {}
+    const m = SENC.createMemorySink(); m.dispose = async () => {}; return m;
+  }
+  async function cleanupStale() {
+    try {
+      if (!(navigator.storage && navigator.storage.getDirectory)) return;
+      const root = await navigator.storage.getDirectory();
+      const names = [];
+      for await (const [name] of root.entries()) if (/^senc_.*\.tmp$/.test(name)) names.push(name);
+      for (const n of names) { try { await root.removeEntry(n); } catch (_) {} }
+    } catch (_) {}
+  }
+  cleanupStale();
+
+  /* ---- ファイル選択表示 ---- */
+  function bindFile(p) {
+    $(p + '_file').addEventListener('change', () => {
+      const f = $(p + '_file').files[0];
+      $(p + '_fileinfo').textContent = f ? (f.name + '  (' + fmtSize(f.size) + ')') : '未選択';
+    });
+  }
+  bindFile('e'); bindFile('d');
+  $('e_show').onchange = () => { const t = $('e_show').checked ? 'text' : 'password'; $('e_pw').type = t; $('e_pw2').type = t; };
+  $('d_show').onchange = () => { $('d_pw').type = $('d_show').checked ? 'text' : 'password'; };
+  $('e_gen').onclick = () => {
+    const p = SENC.generatePassphrase();
+    $('e_pw').value = p; $('e_pw2').value = p;
+    $('e_show').checked = true; $('e_show').onchange();
+    showError('e', null);
+  };
+
+  function showError(p, msg) { const el = $(p + '_err'); el.hidden = !msg; el.textContent = msg || ''; }
+
+  /* ---- ストリーミング再生(復号しながら再生)用 Service Worker との連携 ---- */
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const streams = new Map();            // id -> { reader, type }
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => {});
+    navigator.serviceWorker.onmessage = async ev => {       // SW → ページ: 動画の Range 要求(onmessage で受信を有効化)
+      const d = ev.data, port = ev.ports && ev.ports[0];
+      if (!d || d.type !== 'senc-range' || !port) return;
+      const s = streams.get(d.id);
+      if (!s) { port.postMessage({ handled: false }); return; }
+      try {
+        const total = s.reader.size;
+        const rg = SENC.resolveRange(d.range, total, 8 * MB);
+        if (rg.status === 416) { port.postMessage({ handled: true, status: 416, total }); return; }
+        if (rg.status === 200) { port.postMessage({ handled: true, status: 200, type: s.type, total, body: new ArrayBuffer(0) }); return; }
+        const u8 = await s.reader.readRange(rg.start, rg.end + 1);
+        port.postMessage({ handled: true, status: 206, type: s.type, total, start: rg.start, end: rg.end, body: u8.buffer }, [u8.buffer]);
+      } catch (e) {
+        showError('d', '✗ 再生中に問題を検出しました: ' + (e && e.message ? e.message : e));
+        port.postMessage({ handled: true, error: 'decrypt failed' });
+      }
+    };
+  }
+  async function streamReady() {
+    if (!('serviceWorker' in navigator)) return false;
+    if (navigator.serviceWorker.controller) return true;
+    await Promise.race([navigator.serviceWorker.ready.catch(() => {}), sleep(3000)]);
+    if (navigator.serviceWorker.controller) return true;
+    await new Promise(r => { navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }); setTimeout(r, 2500); });
+    return !!navigator.serviceWorker.controller;
+  }
+  const randId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+  function infoOf(meta) {
+    const name = SENC.safeFileName(meta.name, 'decrypted.bin');
+    const ext = (name.includes('.') ? name.split('.').pop() : '').toLowerCase();
+    let type = meta.type || '';
+    if (!type.startsWith('video/') && VIDEO_EXT[ext] && (!type || type === 'application/octet-stream')) type = VIDEO_EXT[ext];
+    return { name, ext, type };
+  }
+
+  /* ---- 結果の破棄 ---- */
+  let cur = null;                       // ストリーミング再生中: { id, ctx, info }
+  async function clearResult(p) {
+    const r = out[p]; out[p] = null;
+    if (r) { try { URL.revokeObjectURL(r.url); } catch (_) {} if (r.sink && r.sink.dispose) await r.sink.dispose(); }
+    $(p + '_res').hidden = true;
+    if (p === 'd') {
+      if (cur) { streams.delete(cur.id); cur = null; }
+      const v = $('d_video'); v.pause(); v.removeAttribute('src'); v.load(); v.hidden = true; $('d_viderr').hidden = true;
+      $('d_full').hidden = true; $('d_verify').hidden = true; $('d_streamnote').hidden = true;
+      $('d_share').hidden = false; $('d_dl').hidden = false;
+      $('d_ok').textContent = '✓ 復号が完了しました(改ざん検査OK)';
+    }
+  }
+
+  /* ---- 進捗表示(暗号化・復号・全体検査で共通) ---- */
+  async function beginProgress(p, verb) {
+    setBusy(true);
+    $(p + '_form').hidden = true; $(p + '_prog').hidden = false;
+    $(p + '_bar').style.width = '0%';
+    $(p + '_phase').textContent = '準備中…';
+    $(p + '_ptext').textContent = '';
+    const gotLock = await lockScreen();
+    $(p + '_wake').textContent = gotLock
+      ? '画面スリープを防止しています。Safariを閉じたり他のアプリに切り替えたりせず、このまま待ってください。'
+      : '⚠ この端末では画面スリープを自動で防げません。処理が終わるまで画面を消さないで(Safariを開いたままに)ください。';
+    const signal = { cancelled: false };
+    $(p + '_cancel').onclick = () => { signal.cancelled = true; $(p + '_cancel').disabled = true; $(p + '_phase').textContent = '中止しています…'; };
+    $(p + '_cancel').disabled = false;
+    let t0 = 0;
+    const onProgress = info => {
+      if (info.phase === 'kdf') {
+        $(p + '_phase').textContent = '鍵を生成中…(数秒かかります)';
+        return new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+      }
+      if (!t0) t0 = performance.now();
+      const frac = info.total ? info.done / info.total : 1;
+      const el = (performance.now() - t0) / 1000;
+      const rate = el > 0 ? info.done / el : 0;
+      $(p + '_phase').textContent = verb + '中… ' + Math.floor(frac * 100) + '%';
+      $(p + '_bar').style.width = (frac * 100).toFixed(1) + '%';
+      $(p + '_ptext').textContent = fmtSize(info.done) + ' / ' + fmtSize(info.total) +
+        (rate > 0 ? '  ・ ' + (rate / MB).toFixed(1) + ' MB/秒 ・ 残り約' + fmtTime((info.total - info.done) / rate) : '');
+      return undefined;
+    };
+    return { signal, onProgress };
+  }
+  async function endProgress(p) { $(p + '_prog').hidden = true; await unlockScreen(); setBusy(false); }
+  function reportError(p, e) {
+    if (e && e.name === 'SencError') showError(p, (e.code === 'CANCELLED' ? '' : '✗ ') + e.message);
+    else showError(p, '✗ 処理に失敗しました: ' + (e && e.message ? e.message : e) +
+      '(メモリ・保存容量の不足や、ファイルの読み込みエラーの可能性があります。より小さいファイルで試してください)');
+  }
+
+  /* ---- 復号結果(全体を復号して File にしたとき) ---- */
+  async function finishFull(info, sink) {
+    const blob = await sink.finish(info.type || 'application/octet-stream');
+    const file = new File([blob], info.name, { type: info.type || 'application/octet-stream' });
+    out.d = { file, url: URL.createObjectURL(file), sink };
+    $('d_outname').textContent = info.name; $('d_outtype').textContent = info.type || '(不明)';
+    $('d_outsize').textContent = fmtSize(file.size);
+    $('d_res').hidden = false;
+    if (cur) {                                   // ストリーミング再生中なら、保存ボタンを出すだけ(再生はそのまま続く)
+      $('d_ok').textContent = '✓ 全体の復号が完了しました(最後まで改ざん検査OK)';
+      $('d_full').hidden = true; $('d_share').hidden = false; $('d_dl').hidden = false;
+    } else if (info.type.startsWith('video/')) {
+      const v = $('d_video'); $('d_viderr').hidden = true; v.hidden = false;
+      $('d_viderr').textContent = 'このブラウザでは再生できない形式です。保存してから別のアプリで再生してください。';
+      v.onerror = () => { v.hidden = true; $('d_viderr').hidden = false; };
+      v.src = out.d.url; v.load();
+    }
+  }
+
+  function startStream(ctx, info) {
+    const id = randId();
+    streams.set(id, { reader: SENC.createReader(ctx), type: info.type });
+    cur = { id, ctx, info };
+    $('d_outname').textContent = info.name; $('d_outtype').textContent = info.type;
+    $('d_outsize').textContent = fmtSize(ctx.meta.size);
+    $('d_ok').textContent = '✓ パスフレーズOK。再生しながら復号します';
+    $('d_streamnote').hidden = false; $('d_full').hidden = false; $('d_verify').hidden = false;
+    $('d_share').hidden = true; $('d_dl').hidden = true;
+    $('d_res').hidden = false;
+    const v = $('d_video'); $('d_viderr').hidden = true; v.hidden = false;
+    $('d_viderr').textContent = '再生できませんでした。形式が未対応か、ファイルが壊れている可能性があります。「保存用に全体を復号する」を試してください。';
+    v.onerror = () => { if (!$('d_err').hidden) return; $('d_viderr').hidden = false; };
+    v.src = new URL('senc-stream/' + id + '/video.' + (info.ext || 'mp4'), location.href).href;
+    v.load();
+  }
+
+  /* ---- 実行 ---- */
+  async function run(p) {
+    if (busy) return;
+    const isEnc = p === 'e';
+    showError(p, null);
+    await clearResult(p);
+    const f = $(p + '_file').files[0];
+    const pw = $(p + '_pw').value;
+    if (!f) return showError(p, 'ファイルを選んでください。');
+    if (isEnc) {
+      if (pw.length < 12) return showError(p, 'パスフレーズは12文字以上にしてください(短いと総当たりで破られる恐れがあります)。');
+      if (pw !== $('e_pw2').value) return showError(p, '確認用のパスフレーズが一致しません。');
+    } else if (!pw) return showError(p, 'パスフレーズを入力してください。');
+
+    const pr = await beginProgress(p, isEnc ? '暗号化' : '復号');
+    const o = { onProgress: pr.onProgress, signal: pr.signal };
+    let sink = null;
+    try {
+      if (isEnc) {
+        sink = await createSink();
+        await SENC.encryptFile(f, pw, sink, o);
+        const outName = SENC.makeOutputName($('e_label').value);
+        const blob = await sink.finish('application/octet-stream');
+        const file = new File([blob], outName, { type: 'application/octet-stream' });
+        out.e = { file, url: URL.createObjectURL(file), sink };
+        $('e_outname').textContent = outName; $('e_outsize').textContent = fmtSize(file.size) + (sink.kind === 'opfs' ? '(端末ストレージに保存)' : '');
+        $('e_res').hidden = false;
+      } else {
+        const ctx = await SENC.openFile(f, pw, o);               // ここで「パスフレーズ違い/破損」を判定
+        const info = infoOf(ctx.meta);
+        if (info.type.startsWith('video/') && await streamReady()) {
+          startStream(ctx, info);                                 // 動画: 全体を復号せず、再生部分だけその場で復号
+        } else {
+          sink = await createSink();
+          await SENC.decryptOpened(ctx, sink, o);
+          await finishFull(info, sink);
+        }
+      }
+    } catch (e) {
+      if (sink && sink.dispose) { try { await sink.dispose(); } catch (_) {} }
+      $(p + '_form').hidden = false;
+      reportError(p, e);
+    } finally {
+      await endProgress(p);
+    }
+  }
+
+  // ストリーミング再生中の「全体を復号して保存」「全体の改ざん検査」
+  async function wholeJob(kind) {
+    if (busy || !cur) return;
+    showError('d', null);
+    $('d_video').pause();
+    const pr = await beginProgress('d', kind === 'save' ? '復号' : '検査');
+    const o = { onProgress: pr.onProgress, signal: pr.signal };
+    let sink = null;
+    try {
+      if (kind === 'save') { sink = await createSink(); await SENC.decryptOpened(cur.ctx, sink, o); await finishFull(cur.info, sink); }
+      else { await SENC.decryptOpened(cur.ctx, null, o); $('d_ok').textContent = '✓ 全体の改ざん検査OK(最後まで検証済み)'; }
+    } catch (e) {
+      if (sink && sink.dispose) { try { await sink.dispose(); } catch (_) {} }
+      reportError('d', e);
+    } finally { await endProgress('d'); }
+  }
+  $('d_full').onclick = () => wholeJob('save');
+  $('d_verify').onclick = () => wholeJob('verify');
+  $('e_go').onclick = () => run('e');
+  $('d_go').onclick = () => run('d');
+
+  /* ---- 共有 / ダウンロード / リセット ---- */
+  function share(p) {
+    const r = out[p]; if (!r) return;
+    // iOSは「ボタン押下の直後」でないと共有を拒否するため、ここでは await を挟まず直接呼ぶ
+    if (!navigator.share || !navigator.canShare || !navigator.canShare({ files: [r.file] })) {
+      showError(p, 'この環境ではファイル共有が使えません。「ダウンロード」ボタンを使ってください。'); return;
+    }
+    showError(p, null);
+    navigator.share({ files: [r.file] }).catch(err => {
+      if (err && err.name === 'AbortError') return;
+      showError(p, '共有できませんでした(' + (err && err.name ? err.name : 'error') + ')。もう一度押すか、「ダウンロード」を使ってください。');
+    });
+  }
+  function download(p) {
+    const r = out[p]; if (!r) return;
+    const a = document.createElement('a');
+    a.href = r.url; a.download = r.file.name; a.rel = 'noopener';
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+  async function reset(p) {
+    await clearResult(p); showError(p, null);
+    $(p + '_file').value = ''; $(p + '_fileinfo').textContent = '未選択';
+    $(p + '_pw').value = '';
+    if (p === 'e') { $('e_pw2').value = ''; $('e_label').value = ''; $('e_show').checked = false; $('e_show').onchange(); }
+    $(p + '_form').hidden = false;
+  }
+  $('e_share').onclick = () => share('e'); $('d_share').onclick = () => share('d');
+  $('e_dl').onclick = () => download('e'); $('d_dl').onclick = () => download('d');
+  $('e_reset').onclick = () => reset('e'); $('d_reset').onclick = () => reset('d');
+
+  if (!(window.crypto && crypto.subtle)) {
+    showError('e', 'このページはHTTPS(安全な接続)で開く必要があります。Web Crypto APIが使えません。');
+    $('e_go').disabled = true; $('d_go').disabled = true;
+  }
+})();
+</script>
+</body>
+</html>
