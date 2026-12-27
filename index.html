@@ -687,9 +687,52 @@ const SENC = (() => {
           };
         }
         try { await root.removeEntry(name); } catch (_) {}
+        // iOS 16〜25 の Safari: メインスレッドからは書けないので、保存用ワーカー(fsworker.js)経由で端末の保存領域に書く
+        try { return await createWorkerSink(root, name); } catch (_) { try { await root.removeEntry(name); } catch (__) {} }
       }
     } catch (_) {}
     const m = SENC.createMemorySink(); m.dispose = async () => {}; return m;
+  }
+  async function createWorkerSink(root, name) {
+    if (typeof Worker === 'undefined') throw new Error('no worker');
+    const w = new Worker('fsworker.js');
+    let seq = 0, dead = null; const pending = new Map();
+    const failAll = err => { dead = err; for (const p of pending.values()) p.rej(err); pending.clear(); };
+    w.onmessage = ev => { const d = ev.data, p = d && pending.get(d.id); if (!p) return; pending.delete(d.id); d.ok ? p.res() : p.rej(new Error(d.error || 'worker error')); };
+    w.onerror = ev => failAll(new Error('worker failed' + (ev && ev.message ? ': ' + ev.message : '')));
+    const call = (msg, ms) => new Promise((res, rej) => {
+      if (dead) return rej(dead);
+      const id = ++seq; let t = 0;
+      const done = f => v => { clearTimeout(t); f(v); };
+      pending.set(id, { res: done(res), rej: done(rej) });
+      if (ms) t = setTimeout(() => { pending.delete(id); rej(new Error('worker timeout')); }, ms);
+      w.postMessage(Object.assign({ id }, msg));            // 構造化複製(コピー)で渡す。呼び出し側の配列はそのまま使える
+    });
+    try { await call({ op: 'open', name }, 8000); } catch (e) { try { w.terminate(); } catch (_) {} throw e; }
+    let closed = false;
+    return {
+      kind: 'opfs', tmpName: name,
+      async write(u8) { await call({ op: 'write', buf: u8 }); },     // 書き込み完了を待ってから次へ(メモリに溜めない)
+      async finish() {
+        await call({ op: 'close' }); closed = true; try { w.terminate(); } catch (_) {}
+        return await (await root.getFileHandle(name)).getFile();
+      },
+      async abort() { try { if (!closed) await call({ op: 'abort' }, 5000); } catch (_) {} try { w.terminate(); } catch (_) {} try { await root.removeEntry(name); } catch (_) {} },
+      async dispose() { try { await root.removeEntry(name); } catch (_) {} }
+    };
+  }
+  // 出力先を用意する。保存領域が使えずメモリに溜めるしかない場合は、大きなファイルを事前に断る(メモリ不足でページが落ちるのを防ぐ)
+  const MEM_LIMIT = 200 * MB;
+  async function makeSink(p, expectBytes) {
+    const sink = await createSink();
+    $(p + '_wake').style.whiteSpace = 'pre-line';
+    $(p + '_wake').textContent += (sink.kind === 'opfs' ? '\n出力先: 端末の保存領域(作業用の一時ファイル)' : '\n出力先: メモリ(この環境では保存領域が使えません)');
+    if (sink.kind !== 'opfs' && expectBytes > MEM_LIMIT) {
+      if (sink.dispose) { try { await sink.dispose(); } catch (_) {} }
+      throw new SENC.SencError('NO_STORAGE', 'この環境では端末の保存領域が使えないため、' + fmtSize(MEM_LIMIT) + 'を超えるファイル(今回 ' + fmtSize(expectBytes) +
+        ')は処理できません(メモリ不足でページが落ちます)。ファイルを小さく分けるか、「プライベートブラウズ」をやめて通常のSafariで開き直してください。');
+    }
+    return sink;
   }
   async function cleanupStale() {
     try {
@@ -894,7 +937,7 @@ const SENC = (() => {
           const base = SENC.safeFileName(sel.folder ? folderName(sel.files) : '', '') || ('files_' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()));
           src = new File([z.blob], base + '.zip', { type: 'application/zip', lastModified: Date.now() });
         }
-        sink = await createSink();
+        sink = await makeSink(p, src.size + 4096);
         await SENC.encryptFile(src, pw, sink, o);
         const outName = SENC.makeOutputName($('e_label').value);
         const blob = await sink.finish('application/octet-stream');
@@ -908,7 +951,7 @@ const SENC = (() => {
         if (info.type.startsWith('video/') && await streamReady()) {
           startStream(ctx, info);                                 // 動画: 全体を復号せず、再生部分だけその場で復号
         } else {
-          sink = await createSink();
+          sink = await makeSink(p, ctx.meta.size);
           await SENC.decryptOpened(ctx, sink, o);
           await finishFull(info, sink);
         }
@@ -931,7 +974,7 @@ const SENC = (() => {
     const o = { onProgress: pr.onProgress, signal: pr.signal };
     let sink = null;
     try {
-      if (kind === 'save') { sink = await createSink(); await SENC.decryptOpened(cur.ctx, sink, o); await finishFull(cur.info, sink); }
+      if (kind === 'save') { sink = await makeSink('d', cur.ctx.meta.size); await SENC.decryptOpened(cur.ctx, sink, o); await finishFull(cur.info, sink); }
       else { await SENC.decryptOpened(cur.ctx, null, o); $('d_ok').textContent = '✓ 全体の改ざん検査OK(最後まで検証済み)'; }
     } catch (e) {
       if (sink && sink.dispose) { try { await sink.dispose(); } catch (_) {} }
