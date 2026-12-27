@@ -84,9 +84,11 @@ footer{color:var(--sub);font-size:12px;text-align:center;margin-top:16px}
   <section id="paneEnc" role="tabpanel">
     <div id="e_form">
       <div class="card">
-        <h2>1. 暗号化するファイル</h2>
-        <label class="filebtn"><span>ファイルを選ぶ(動画・写真など)</span><input type="file" id="e_file"></label>
+        <h2>1. 暗号化するファイル・フォルダ</h2>
+        <label class="filebtn"><span>ファイルを選ぶ(動画・写真など/複数選択OK)</span><input type="file" id="e_file" multiple></label>
+        <label class="filebtn" id="e_dirlbl" style="margin-top:8px"><span>フォルダを選ぶ</span><input type="file" id="e_dir" webkitdirectory></label>
         <div class="fileinfo" id="e_fileinfo">未選択</div>
+        <div class="hint">ファイルを複数選んだ場合やフォルダを選んだ場合は、<b>無圧縮のZIP</b>にまとめてから暗号化します(フォルダの中身・階層もそのまま入ります)。復号後は ZIP として保存され、「ファイル」アプリでタップすると展開できます。フォルダ選択が使えない端末では、複数選択か、先に「ファイル」アプリでZIPにしてから選んでください。</div>
       </div>
       <div class="card">
         <h2>2. パスフレーズ</h2>
@@ -154,6 +156,7 @@ footer{color:var(--sub);font-size:12px;text-align:center;margin-top:16px}
       <div class="kv"><b>元のファイル名:</b> <span id="d_outname"></span></div>
       <div class="kv"><b>種類:</b> <span id="d_outtype"></span></div>
       <div class="kv"><b>サイズ:</b> <span id="d_outsize"></span></div>
+      <div class="hint" id="d_zipnote" hidden>これは複数ファイル/フォルダをまとめた <b>ZIP</b> です。保存したあと「ファイル」アプリでタップすると、元のフォルダに展開できます。</div>
       <video id="d_video" controls playsinline preload="metadata" hidden></video>
       <div class="err" id="d_viderr" hidden>このブラウザでは再生できない形式です。保存してから別のアプリで再生してください。</div>
       <div class="hint" id="d_streamnote" hidden>再生中の部分だけをその場で復号しています(読み込んだ部分は1ブロックごとに改ざん検査済み)。動画ファイルとして保存したいときや、最後まで完全に検査したいときは下のボタンを使います。</div>
@@ -451,6 +454,136 @@ const SENC = (() => {
     return { status: 206, start, end };
   }
 
+  /* ---------- ZIP(無圧縮・ZIP64対応): 複数ファイル/フォルダを1つにまとめる ---------- */
+  // 無圧縮(STORE)なので、ファイル本体は Blob の参照のまま連結され、メモリに全体を載せない。
+  // 暗号化(AES-256-GCM)の前段の「まとめ」だけを担い、暗号の仕組み自体(SENC v1)は変えない。
+  const CRC_T = (() => {
+    const t = new Uint32Array(1024);
+    for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c; }
+    for (let n = 0; n < 256; n++) { let c = t[n]; for (let k = 1; k < 4; k++) { c = t[c & 255] ^ (c >>> 8); t[k * 256 + n] = c; } }
+    return t;
+  })();
+  function crc32(prev, buf) {                    // prev: 直前までのCRC(最初は0)。連続して呼べる
+    const T = CRC_T; let c = (prev ^ 0xFFFFFFFF) | 0, i = 0; const n = buf.length;
+    for (; i + 4 <= n; i += 4) {
+      c ^= buf[i] | (buf[i + 1] << 8) | (buf[i + 2] << 16) | (buf[i + 3] << 24);
+      c = T[768 + (c & 255)] ^ T[512 + ((c >>> 8) & 255)] ^ T[256 + ((c >>> 16) & 255)] ^ T[c >>> 24];
+    }
+    for (; i < n; i++) c = T[(c ^ buf[i]) & 255] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+  function zipEntryName(raw) {
+    const parts = String(raw == null ? '' : raw).normalize('NFC').replace(/\\/g, '/').split('/')
+      .map(s => s.replace(/[\u0000-\u001f\u007f]/g, '_').replace(/[:*?"<>|]/g, '_').trim())
+      .filter(s => s && s !== '.' && s !== '..');          // 絶対パス・「..」による展開先の逸脱を防ぐ
+    const n = parts.join('/').slice(0, 500);
+    return n || 'file';
+  }
+  // files: [{name, webkitRelativePath?}] → ZIP内のパス。同名は " (2)" を付けて区別する
+  function planZipEntries(files) {
+    const used = new Set(), names = [];
+    for (const f of files) {
+      const n = zipEntryName(f.webkitRelativePath || f.name);
+      let cand = n, k = 2;
+      while (used.has(cand.toLowerCase())) {
+        const m = n.match(/^(.*?)(\.[^./]*)?$/);
+        cand = m[1] + ' (' + (k++) + ')' + (m[2] || '');
+      }
+      used.add(cand.toLowerCase()); names.push(cand);
+    }
+    return names;
+  }
+  function dosDateTime(ms) {
+    const d = new Date(ms > 0 ? ms : Date.now());
+    let y = d.getFullYear();
+    if (y < 1980) return { date: 0x21, time: 0 };
+    if (y > 2107) y = 2107;
+    return { date: ((y - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate(), time: (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1) };
+  }
+  function set64(dv, o, n) { dv.setUint32(o, n % 4294967296, true); dv.setUint32(o + 4, Math.floor(n / 4294967296), true); }
+  const CRC_CHUNK = 4 * 1024 * 1024;
+
+  // items: [{ name, file }]  → { blob, size, count, zip64 }
+  async function buildZip(items, opts) {
+    const o = opts || {};
+    if (!items || !items.length) throw new SencError('BAD_PARAMS', 'まとめるファイルがありません。');
+    const force = !!o.__testForceZip64;                 // テスト専用(UIからは使わない)
+    const total = items.reduce((s, it) => s + it.file.size, 0);
+    // 1) 各ファイルのCRC32を計算(ZIPの検査値。ファイルの先頭に書くため、先に1回読む)
+    const crcs = []; let done = 0;
+    await progress(o, { phase: 'prep', done: 0, total });
+    for (const it of items) {
+      const sz = it.file.size; let crc = 0;
+      for (let off = 0; off < sz; off += CRC_CHUNK) {
+        checkCancel(o);
+        const end = Math.min(off + CRC_CHUNK, sz);
+        const buf = new Uint8Array(await it.file.slice(off, end).arrayBuffer());
+        if (buf.length !== end - off) throw new SencError('READ', 'ファイルの読み込み量が一致しません。読み込み中にファイルが変更された可能性があります。');
+        crc = crc32(crc, buf); done += buf.length;
+        await progress(o, { phase: 'prep', done, total });
+      }
+      if (it.file.size !== sz) throw new SencError('READ', '処理中にファイルのサイズが変わりました: ' + it.name);
+      crcs.push(crc);
+    }
+    // 2) ローカルヘッダー + 本体 の並び
+    const parts = [], ents = []; let offset = 0;
+    for (let i = 0; i < items.length; i++) {
+      const nb = te.encode(items[i].name), file = items[i].file, size = file.size, big = force || size >= 0xFFFFFFFF;
+      const dt = dosDateTime(file.lastModified), extraLen = big ? 20 : 0;
+      const h = new Uint8Array(30 + nb.length + extraLen), dv = new DataView(h.buffer);
+      dv.setUint32(0, 0x04034b50, true); dv.setUint16(4, big ? 45 : 20, true); dv.setUint16(6, 0x0800, true); dv.setUint16(8, 0, true);
+      dv.setUint16(10, dt.time, true); dv.setUint16(12, dt.date, true); dv.setUint32(14, crcs[i], true);
+      dv.setUint32(18, big ? 0xFFFFFFFF : size, true); dv.setUint32(22, big ? 0xFFFFFFFF : size, true);
+      dv.setUint16(26, nb.length, true); dv.setUint16(28, extraLen, true);
+      h.set(nb, 30);
+      if (big) { const e = 30 + nb.length; dv.setUint16(e, 1, true); dv.setUint16(e + 2, 16, true); set64(dv, e + 4, size); set64(dv, e + 12, size); }
+      parts.push(h, file);
+      ents.push({ nb, crc: crcs[i], size, big, offset, dt });
+      offset += h.length + size;
+    }
+    // 3) セントラルディレクトリ
+    const cdStart = offset; let cdSize = 0, anyBig = force;
+    for (const e of ents) {
+      const off64 = force || e.offset >= 0xFFFFFFFF, sz64 = e.big;
+      const exLen = (sz64 ? 16 : 0) + (off64 ? 8 : 0), extraLen = exLen ? exLen + 4 : 0;
+      if (sz64 || off64) anyBig = true;
+      const c = new Uint8Array(46 + e.nb.length + extraLen), dv = new DataView(c.buffer);
+      dv.setUint32(0, 0x02014b50, true); dv.setUint16(4, (3 << 8) | 45, true); dv.setUint16(6, (sz64 || off64) ? 45 : 20, true);
+      dv.setUint16(8, 0x0800, true); dv.setUint16(10, 0, true); dv.setUint16(12, e.dt.time, true); dv.setUint16(14, e.dt.date, true);
+      dv.setUint32(16, e.crc, true); dv.setUint32(20, sz64 ? 0xFFFFFFFF : e.size, true); dv.setUint32(24, sz64 ? 0xFFFFFFFF : e.size, true);
+      dv.setUint16(28, e.nb.length, true); dv.setUint16(30, extraLen, true); dv.setUint16(32, 0, true);
+      dv.setUint16(34, 0, true); dv.setUint16(36, 0, true); dv.setUint32(38, ((0o100644 << 16) >>> 0), true);
+      dv.setUint32(42, off64 ? 0xFFFFFFFF : e.offset, true);
+      c.set(e.nb, 46);
+      if (extraLen) {
+        let p = 46 + e.nb.length; dv.setUint16(p, 1, true); dv.setUint16(p + 2, exLen, true); p += 4;
+        if (sz64) { set64(dv, p, e.size); set64(dv, p + 8, e.size); p += 16; }
+        if (off64) set64(dv, p, e.offset);
+      }
+      parts.push(c); cdSize += c.length;
+    }
+    // 4) 終端レコード(必要なら ZIP64 版も)
+    const n = ents.length, end64 = force || n >= 0xFFFF || cdSize >= 0xFFFFFFFF || cdStart >= 0xFFFFFFFF;
+    let tail = 0;
+    if (end64) {
+      anyBig = true;
+      const z = new Uint8Array(56 + 20), dv = new DataView(z.buffer);
+      dv.setUint32(0, 0x06064b50, true); set64(dv, 4, 44); dv.setUint16(12, 45, true); dv.setUint16(14, 45, true);
+      dv.setUint32(16, 0, true); dv.setUint32(20, 0, true); set64(dv, 24, n); set64(dv, 32, n); set64(dv, 40, cdSize); set64(dv, 48, cdStart);
+      dv.setUint32(56, 0x07064b50, true); dv.setUint32(60, 0, true); set64(dv, 64, cdStart + cdSize); dv.setUint32(72, 1, true);
+      parts.push(z); tail += z.length;
+    }
+    const eo = new Uint8Array(22), ev = new DataView(eo.buffer);
+    ev.setUint32(0, 0x06054b50, true); ev.setUint16(4, 0, true); ev.setUint16(6, 0, true);
+    ev.setUint16(8, end64 ? 0xFFFF : n, true); ev.setUint16(10, end64 ? 0xFFFF : n, true);
+    ev.setUint32(12, end64 ? 0xFFFFFFFF : cdSize, true); ev.setUint32(16, end64 ? 0xFFFFFFFF : cdStart, true); ev.setUint16(20, 0, true);
+    parts.push(eo); tail += 22;
+    const expected = cdStart + cdSize + tail;
+    const blob = new Blob(parts, { type: 'application/zip' });
+    if (blob.size !== expected) throw new SencError('READ', 'ZIPの組み立てに失敗しました(サイズ不一致)。');
+    return { blob, size: expected, count: n, zip64: anyBig };
+  }
+
   /* ---------- 補助 ---------- */
   function createMemorySink() {
     let parts = [];
@@ -481,6 +614,7 @@ const SENC = (() => {
   }
 
   return { encryptFile, decryptFile, openFile, decryptOpened, createReader, resolveRange, createMemorySink, makeOutputName, safeFileName, generatePassphrase,
+           buildZip, planZipEntries, crc32,
            SencError, limits, HEADER_LEN, TAG_LEN, DEFAULT_CHUNK, DEFAULT_ITER };
 })();
 </script>
@@ -569,13 +703,26 @@ const SENC = (() => {
   cleanupStale();
 
   /* ---- ファイル選択表示 ---- */
-  function bindFile(p) {
-    $(p + '_file').addEventListener('change', () => {
-      const f = $(p + '_file').files[0];
-      $(p + '_fileinfo').textContent = f ? (f.name + '  (' + fmtSize(f.size) + ')') : '未選択';
-    });
+  // 暗号化側の選択: { files: File[], folder: bool }。1個ならそのまま、複数/フォルダならZIPにまとめる
+  let sel = { files: [], folder: false };
+  const sumSize = fs => fs.reduce((s, f) => s + f.size, 0);
+  function folderName(fs) { const r = fs[0] && fs[0].webkitRelativePath; return r ? r.split('/')[0] : ''; }
+  function showSel() {
+    const fs = sel.files;
+    let t;
+    if (!fs.length) t = sel.folder ? '選んだフォルダにファイルがありません。' : '未選択';
+    else if (sel.folder) t = 'フォルダ「' + folderName(fs) + '」 ' + fs.length + '個のファイル(合計 ' + fmtSize(sumSize(fs)) + ') → ZIPにまとめて暗号化';
+    else if (fs.length > 1) t = fs.length + '個のファイル(合計 ' + fmtSize(sumSize(fs)) + ') → ZIPにまとめて暗号化';
+    else t = fs[0].name + '  (' + fmtSize(fs[0].size) + ')';
+    $('e_fileinfo').textContent = t;
   }
-  bindFile('e'); bindFile('d');
+  $('e_file').addEventListener('change', () => { sel = { files: Array.from($('e_file').files), folder: false }; $('e_dir').value = ''; showSel(); });
+  $('e_dir').addEventListener('change', () => { sel = { files: Array.from($('e_dir').files), folder: true }; $('e_file').value = ''; showSel(); });
+  if (!('webkitdirectory' in $('e_dir'))) $('e_dirlbl').hidden = true;     // フォルダ選択が使えない環境ではボタンを隠す
+  $('d_file').addEventListener('change', () => {
+    const f = $('d_file').files[0];
+    $('d_fileinfo').textContent = f ? (f.name + '  (' + fmtSize(f.size) + ')') : '未選択';
+  });
   $('e_show').onchange = () => { const t = $('e_show').checked ? 'text' : 'password'; $('e_pw').type = t; $('e_pw2').type = t; };
   $('d_show').onchange = () => { $('d_pw').type = $('d_show').checked ? 'text' : 'password'; };
   $('e_gen').onclick = () => {
@@ -636,7 +783,7 @@ const SENC = (() => {
     if (p === 'd') {
       if (cur) { streams.delete(cur.id); cur = null; }
       const v = $('d_video'); v.pause(); v.removeAttribute('src'); v.load(); v.hidden = true; $('d_viderr').hidden = true;
-      $('d_full').hidden = true; $('d_verify').hidden = true; $('d_streamnote').hidden = true;
+      $('d_full').hidden = true; $('d_verify').hidden = true; $('d_streamnote').hidden = true; $('d_zipnote').hidden = true;
       $('d_share').hidden = false; $('d_dl').hidden = false;
       $('d_ok').textContent = '✓ 復号が完了しました(改ざん検査OK)';
     }
@@ -656,17 +803,18 @@ const SENC = (() => {
     const signal = { cancelled: false };
     $(p + '_cancel').onclick = () => { signal.cancelled = true; $(p + '_cancel').disabled = true; $(p + '_phase').textContent = '中止しています…'; };
     $(p + '_cancel').disabled = false;
-    let t0 = 0;
+    let t0 = 0, lastPhase = '';
     const onProgress = info => {
       if (info.phase === 'kdf') {
         $(p + '_phase').textContent = '鍵を生成中…(数秒かかります)';
         return new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
       }
+      if (info.phase !== lastPhase) { lastPhase = info.phase; t0 = 0; }       // 段階が変わったら速度計算をやり直す
       if (!t0) t0 = performance.now();
       const frac = info.total ? info.done / info.total : 1;
       const el = (performance.now() - t0) / 1000;
       const rate = el > 0 ? info.done / el : 0;
-      $(p + '_phase').textContent = verb + '中… ' + Math.floor(frac * 100) + '%';
+      $(p + '_phase').textContent = (info.phase === 'prep' ? 'ZIPにまとめる準備' : verb) + '中… ' + Math.floor(frac * 100) + '%';
       $(p + '_bar').style.width = (frac * 100).toFixed(1) + '%';
       $(p + '_ptext').textContent = fmtSize(info.done) + ' / ' + fmtSize(info.total) +
         (rate > 0 ? '  ・ ' + (rate / MB).toFixed(1) + ' MB/秒 ・ 残り約' + fmtTime((info.total - info.done) / rate) : '');
@@ -688,6 +836,7 @@ const SENC = (() => {
     out.d = { file, url: URL.createObjectURL(file), sink };
     $('d_outname').textContent = info.name; $('d_outtype').textContent = info.type || '(不明)';
     $('d_outsize').textContent = fmtSize(file.size);
+    $('d_zipnote').hidden = !(info.ext === 'zip' || info.type === 'application/zip');
     $('d_res').hidden = false;
     if (cur) {                                   // ストリーミング再生中なら、保存ボタンを出すだけ(再生はそのまま続く)
       $('d_ok').textContent = '✓ 全体の復号が完了しました(最後まで改ざん検査OK)';
@@ -723,9 +872,9 @@ const SENC = (() => {
     const isEnc = p === 'e';
     showError(p, null);
     await clearResult(p);
-    const f = $(p + '_file').files[0];
+    const f = isEnc ? null : $('d_file').files[0];
     const pw = $(p + '_pw').value;
-    if (!f) return showError(p, 'ファイルを選んでください。');
+    if (isEnc ? !sel.files.length : !f) return showError(p, isEnc ? 'ファイルまたはフォルダを選んでください。' : 'ファイルを選んでください。');
     if (isEnc) {
       if (pw.length < 12) return showError(p, 'パスフレーズは12文字以上にしてください(短いと総当たりで破られる恐れがあります)。');
       if (pw !== $('e_pw2').value) return showError(p, '確認用のパスフレーズが一致しません。');
@@ -736,8 +885,17 @@ const SENC = (() => {
     let sink = null;
     try {
       if (isEnc) {
+        let src;
+        if (sel.files.length === 1 && !sel.folder) src = sel.files[0];
+        else {                                                    // 複数ファイル/フォルダ: 無圧縮ZIPにまとめてから暗号化
+          const names = SENC.planZipEntries(sel.files);
+          const z = await SENC.buildZip(sel.files.map((file, i) => ({ name: names[i], file })), o);
+          const d = new Date(), p2 = x => String(x).padStart(2, '0');
+          const base = SENC.safeFileName(sel.folder ? folderName(sel.files) : '', '') || ('files_' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()));
+          src = new File([z.blob], base + '.zip', { type: 'application/zip', lastModified: Date.now() });
+        }
         sink = await createSink();
-        await SENC.encryptFile(f, pw, sink, o);
+        await SENC.encryptFile(src, pw, sink, o);
         const outName = SENC.makeOutputName($('e_label').value);
         const blob = await sink.finish('application/octet-stream');
         const file = new File([blob], outName, { type: 'application/octet-stream' });
@@ -808,7 +966,7 @@ const SENC = (() => {
     await clearResult(p); showError(p, null);
     $(p + '_file').value = ''; $(p + '_fileinfo').textContent = '未選択';
     $(p + '_pw').value = '';
-    if (p === 'e') { $('e_pw2').value = ''; $('e_label').value = ''; $('e_show').checked = false; $('e_show').onchange(); }
+    if (p === 'e') { $('e_dir').value = ''; sel = { files: [], folder: false }; $('e_pw2').value = ''; $('e_label').value = ''; $('e_show').checked = false; $('e_show').onchange(); }
     $(p + '_form').hidden = false;
   }
   $('e_share').onclick = () => share('e'); $('d_share').onclick = () => share('d');
